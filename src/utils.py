@@ -40,7 +40,7 @@ def to_text(x):
         return x
     if isinstance(x, list):
         a=[]
-        for vec in a:
+        for vec in x:
             a.append(to_text(vec))
         return " ".join(a)
     

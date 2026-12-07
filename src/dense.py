@@ -13,6 +13,7 @@ ap.add_argument("--model", default="sentence-transformers/msmarco-distilbert-cos
 ap.add_argument("--tag", default="dense_zs", help="prefix of the output files")
 ap.add_argument("--k", type=int, default=100)
 ap.add_argument("--exclude_train", action="store_true")
+ap.add_argument("--only_train", action="store_true", help='diagnostic: keep only train gold items as candidate')
 ap.add_argument("--batch", type=int, default=256)
 ap.add_argument("--item_max_len", type=int, default=256)
 ap.add_argument("--review_max_len", type=int, default=128)
@@ -64,9 +65,11 @@ def encode_queries(queries):
 
 def retrieve(queries, banned=None):
     q_emb = encode_queries(queries)
-
-    # rows that must never be returned (known train golds)
     mask = torch.zeros(len(id), dtype=torch.bool, device=item_emb.device)
+    if args.only_train:
+        mask = torch.ones(len(id), dtype=torch.bool, device=item_emb.device)
+        for q in train:
+            mask[row[q["item_id"]]] = False
     if banned:
         rows = []
         for i in banned:

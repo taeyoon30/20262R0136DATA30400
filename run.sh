@@ -6,5 +6,6 @@ STUDENT_ID="${STUDENT_ID:-STUDENTID}"
 mkdir -p outputs
 
 python src/split.py
-python src/bm25.py --exclude_train
-python src/make_submission.py outputs/bm25_excl_test.json "${STUDENT_ID:-2022320160}_final.csv"
+python src/dense_train.py --out models/dense_ft
+python src/dense.py --model models/dense_ft --tag dense_ft
+python src/make_submission.py outputs/dense_ft_test.json "${STUDENT_ID:-2022320160}_final.csv"

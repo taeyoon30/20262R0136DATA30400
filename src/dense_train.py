@@ -17,7 +17,7 @@ ap.add_argument("--out", default="models/dense_ft")
 ap.add_argument("--epochs", type=int, default=1)
 ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--lr", type=float, default=2e-5)
-ap.add_argument("--max_len", type=int, default=256)
+ap.add_argument("--max_len", type=int, default=256) 
 ap.add_argument("--all_train", action="store_true", help="also train on the dev split")
 args = ap.parse_args()
 

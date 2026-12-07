@@ -2,3 +2,4 @@ data/
 outputs/
 .venv/
 *.csv
+models/

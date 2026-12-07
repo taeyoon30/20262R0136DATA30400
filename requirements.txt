@@ -1,3 +1,4 @@
 numpy>=1.26
 bm25s==0.3.17
 PyStemmer>=2.2
+pip freeze | grep -iE "^(sentence-transformers|transformers|datasets|accelerate|torch)=="

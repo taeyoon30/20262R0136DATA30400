@@ -17,6 +17,7 @@ ap.add_argument("--only_train", action="store_true", help='diagnostic: keep only
 ap.add_argument("--batch", type=int, default=256)
 ap.add_argument("--item_max_len", type=int, default=256)
 ap.add_argument("--review_max_len", type=int, default=128)
+ap.add_argument("--train_bonus", type=float, default=0.0, help='added to the score of every train-gold item')
 args = ap.parse_args()
 
 set_seed(42)
@@ -62,6 +63,10 @@ def encode_queries(queries):
     emb = emb.view(len(queries), 5, -1).mean(dim=1)
     return torch.nn.functional.normalize(emb, dim=-1)
 
+bonus_cols = []
+for q in train:
+    bonus_cols.append(row[q["item_id"]])
+bonus_cols = torch.tensor(bonus_cols, device=item_emb.device)
 
 def retrieve(queries, banned=None):
     q_emb = encode_queries(queries)
@@ -81,6 +86,8 @@ def retrieve(queries, banned=None):
     for s in range(0, len(queries), 1024):
         scores = q_emb[s:s + 1024] @ item_emb.T
         scores = scores.float()
+        if args.train_bonus > 0:
+            scores[:, bonus_cols] += args.train_bonus
         scores[:, mask] = float("-inf")
         top_s, top_i = scores.topk(args.k, dim=1)
         for s_row, i_row in zip(top_s.tolist(), top_i.tolist()):

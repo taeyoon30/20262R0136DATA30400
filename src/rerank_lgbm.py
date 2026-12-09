@@ -23,6 +23,7 @@ ap.add_argument("--batch", type=int, default=256)
 ap.add_argument("--n_estimators", type=int, default=300)
 ap.add_argument("--learning_rate", type=float, default=0.05)
 ap.add_argument("--num_leaves", type=int, default=31)
+ap.add_argument("--extra", nargs="*", default=[], help="extra scored lists, e.g. ce -> features <tag>_score, <tag>_rank")
 args = ap.parse_args()
 
 set_seed(42)
@@ -33,6 +34,9 @@ FEATURES = ["rrf_score", "rrf_rank", "bm25_score", "bm25_rank", "in_bm25",
             "cos_mean", "cos_max", "cos_min", "cos_std",
             "title_overlap", "title_hits", "store_in_reviews",
             "item_len", "has_desc", "has_features", "query_len"]
+for tag in args.extra:
+    FEATURES.append(f"{tag}_score")
+    FEATURES.append(f'{tag}_rank')
 
 catalog = load_json(data_path("catalog.json"))
 train = load_json(data_path("train_gold.json"))
@@ -95,6 +99,9 @@ print(f"encoded items in {time.time() - t0:.1f}s")
 def build(queries, name, with_labels):
     cand = load_list(args.cand, name)
     bm25 = load_list(args.bm25, name)
+    extras=[]
+    for t in args.extra:
+        extras.append(load_list(t, name))
     reviews = []
     for q in queries:
         for r in query_reviews(q):
@@ -116,6 +123,15 @@ def build(queries, name, with_labels):
         bm_pos = {}
         for rank, (iid, s) in enumerate(zip(bm_ids, bm_scores), start=1):
             bm_pos[iid] = (rank, s)
+
+        extra_pos=[]
+        for e in extras:
+            id, sc=e[qid]
+            pos={}
+            for r, (iid, s) in enumerate(zip(id, sc), start=1):
+                pos[iid]=(r, s)
+            fall=(len(id)+1, (min(sc)-1.0) if (sc) else 0.0)
+            extra_pos.append((pos, fall))
 
         text = query_text(q)
         q_words = words(text)
@@ -139,11 +155,16 @@ def build(queries, name, with_labels):
             tw = title_words[r]
             hits = len(tw & q_words)
             store = store_lower[r]
+            extra_value=[]
+            for pos, fall in extra_pos:
+                e_rank, e_score=pos.get(iid, fall)
+                extra_value.append(e_score)
+                extra_value.append(e_rank)
             X.append([s, rank, b_score, b_rank, 1.0 if iid in bm_pos else 0.0,
                       cos_mean[j], cos_max[j], cos_min[j], cos_std[j],
                       hits / len(tw) if tw else 0.0, hits,
                       1.0 if len(store) >= 3 and store in q_lower else 0.0,
-                      item_len[r], has_desc[r], has_feat[r], q_len])
+                      item_len[r], has_desc[r], has_feat[r], q_len]+extra_value)
             keys.append((qid, iid))
             if with_labels:
                 y.append(1 if iid == q["item_id"] else 0)

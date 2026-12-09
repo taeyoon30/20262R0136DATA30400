@@ -1,7 +1,7 @@
 import argparse
 import json
 import os
-
+import random
 import torch
 from datasets import Dataset
 from sentence_transformers import (SentenceTransformer, SentenceTransformerTrainer,
@@ -19,6 +19,9 @@ ap.add_argument("--batch", type=int, default=64)
 ap.add_argument("--lr", type=float, default=2e-5)
 ap.add_argument("--max_len", type=int, default=256) 
 ap.add_argument("--all_train", action="store_true", help="also train on the dev split")
+ap.add_argument("--hard_neg", action="store_true")
+ap.add_argument("--miner", default="models/dense_ft", help="model used to mine hard negatives")
+ap.add_argument("--neg_ranks", nargs=2, type=int, default=[3, 30], help="sample negatives from these ranks (1-based, gold removed)")
 args = ap.parse_args()
 
 set_seed(42)
@@ -43,7 +46,50 @@ for i in row:
         positives.append(text[q["item_id"]])
 print(f"{len(anchors)} training pairs from {len(row)} instance")
 
-dataset = Dataset.from_dict({"anchor": anchors, "positive": positives})
+columns = {"anchor": anchors, "positive": positives}
+if args.hard_neg:
+    rng = random.Random(42)
+    device = "cuda" if use_gpu else "cpu"
+    miner = SentenceTransformer(args.miner, device=device)
+    if use_gpu:
+        miner.half()
+    item_ids = []
+    item_texts = []
+    for item in catalog:
+        item_ids.append(item["item_id"])
+        item_texts.append(text[item["item_id"]])
+    miner.max_seq_length = 256
+    item_emb = miner.encode(item_texts, batch_size=256, convert_to_tensor=True,
+                            normalize_embeddings=True, show_progress_bar=True).float()
+    reviews = []
+    for i in row:
+        for r in query_reviews(train[i]):
+            reviews.append(r)
+    miner.max_seq_length = 128
+    q_emb = miner.encode(reviews, batch_size=256, convert_to_tensor=True,
+                         normalize_embeddings=True, show_progress_bar=True).float()
+    q_emb = torch.nn.functional.normalize(q_emb.view(len(row), 5, -1).mean(dim=1), dim=-1)
+
+    lo, hi = args.neg_ranks
+    negatives = []
+    for start in range(0, len(row), 1024):
+        top = (q_emb[start:start + 1024] @ item_emb.T).topk(hi + 1, dim=1).indices.tolist()
+        for i, top_row in zip(row[start:start + 1024], top):
+            pool = []
+            for r in top_row:
+                if item_ids[r] != train[i]["item_id"]:
+                    pool.append(item_ids[r])
+            pool = pool[lo - 1: hi]
+            for _ in range(5):
+                negatives.append(text[rng.choice(pool)])
+    assert len(negatives) == len(anchors)
+    columns["negative"] = negatives
+    del miner, item_emb, q_emb
+    if use_gpu:
+        torch.cuda.empty_cache()
+    print(f"added {len(negatives)} hard negatives from ranks {lo}-{hi}")
+
+dataset = Dataset.from_dict(columns)
 
 model = SentenceTransformer(args.base_model)
 model.max_seq_length = args.max_len

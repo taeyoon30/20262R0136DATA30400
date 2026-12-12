@@ -18,6 +18,8 @@ ap.add_argument("--batch", type=int, default=256)
 ap.add_argument("--item_max_len", type=int, default=256)
 ap.add_argument("--review_max_len", type=int, default=128)
 ap.add_argument("--train_bonus", type=float, default=0.0, help='added to the score of every train-gold item')
+ap.add_argument("--query_prefix", default="", help='e.g. "query: " for E5 models')
+ap.add_argument("--doc_prefix", default="", help='e.g. "passage: " for E5 models')
 args = ap.parse_args()
 
 set_seed(42)
@@ -42,7 +44,7 @@ id = []
 text = []
 for item in catalog:
     id.append(item["item_id"])
-    text.append(item_text(item))
+    text.append(args.doc_prefix+item_text(item))
 
 t0 = time.time()
 item_emb = encode(text, args.item_max_len)
@@ -58,7 +60,7 @@ def encode_queries(queries):
     reviews = []
     for q in queries:
         for r in query_reviews(q):
-            reviews.append(r)
+            reviews.append(args.query_prefix+r)
     emb = encode(reviews, args.review_max_len)
     emb = emb.view(len(queries), 5, -1).mean(dim=1)
     return torch.nn.functional.normalize(emb, dim=-1)

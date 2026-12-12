@@ -22,6 +22,9 @@ ap.add_argument("--all_train", action="store_true", help="also train on the dev 
 ap.add_argument("--hard_neg", action="store_true")
 ap.add_argument("--miner", default="models/dense_ft", help="model used to mine hard negatives")
 ap.add_argument("--neg_ranks", nargs=2, type=int, default=[3, 30], help="sample negatives from these ranks (1-based, gold removed)")
+ap.add_argument("--query_prefix", default="", help='e.g. "query: " for E5 models')
+ap.add_argument("--doc_prefix", default="", help='e.g. "passage: " for E5 models')
+ap.add_argument("--pseudo", default="", help="outputs/<file>.json from pseudo.py (self-training)")
 args = ap.parse_args()
 
 set_seed(42)
@@ -42,8 +45,8 @@ positives = []
 for i in row:
     q = train[i]
     for r in query_reviews(q):
-        anchors.append(r)
-        positives.append(text[q["item_id"]])
+        anchors.append(args.query_prefix+r)
+        positives.append(args.doc_prefix+text[q["item_id"]])
 print(f"{len(anchors)} training pairs from {len(row)} instance")
 
 columns = {"anchor": anchors, "positive": positives}
@@ -81,7 +84,7 @@ if args.hard_neg:
                     pool.append(item_ids[r])
             pool = pool[lo - 1: hi]
             for _ in range(5):
-                negatives.append(text[rng.choice(pool)])
+                negatives.append(args.doc_prefix+text[rng.choice(pool)])
     assert len(negatives) == len(anchors)
     columns["negative"] = negatives
     del miner, item_emb, q_emb

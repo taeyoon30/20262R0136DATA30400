@@ -24,19 +24,27 @@ ap.add_argument("--n_estimators", type=int, default=300)
 ap.add_argument("--learning_rate", type=float, default=0.05)
 ap.add_argument("--num_leaves", type=int, default=31)
 ap.add_argument("--extra", nargs="*", default=[], help="extra scored lists, e.g. ce -> features <tag>_score, <tag>_rank")
+ap.add_argument("--hub", action="store_true", help="add competition (hubness) features")
+ap.add_argument("--hub_src", default="cer12_bb_max", help="scored list used for hub_qrank/gap/logp")
+ap.add_argument("--hub_depth", type=int, default=20, help="top-k of --cand used for hub_cnt")
+ap.add_argument("--query_prefix", default="", help="prefix for reviews when --model is an E5 model")
+ap.add_argument("--doc_prefix", default="", help="prefix for item texts when --model is an E5 model")
 args = ap.parse_args()
 
 set_seed(42)
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print("device:", device)
 
-FEATURES = ["rrf_score", "rrf_rank", "bm25_score", "bm25_rank", "in_bm25",
+FEATURES = ["rrf_score", "rrf_rank", "bm25_score", "bm25_rank",
             "cos_mean", "cos_max", "cos_min", "cos_std",
             "title_overlap", "title_hits", "store_in_reviews",
             "item_len", "has_desc", "has_features", "query_len"]
 for tag in args.extra:
     FEATURES.append(f"{tag}_score")
     FEATURES.append(f'{tag}_rank')
+if args.hub:
+    FEATURES.extend(["hub_cnt", "hub_qrank", "hub_gap", "hub_logp"])    
+    
 
 catalog = load_json(data_path("catalog.json"))
 train = load_json(data_path("train_gold.json"))
@@ -55,6 +63,44 @@ def load_list(tag, name):
     for r in rows:
         result[r["query_id"]] = (r["item_ids"], r["scores"])
     return result
+
+hub_cnt = {}
+hub_info = {}
+if args.hub:
+    for name in ("dev", "test"):
+        for qid, (ids, _) in load_list(args.cand, name).items():
+            for iid in ids[: args.hub_depth]:
+                hub_cnt[iid] = hub_cnt.get(iid, 0) + 1
+    per_item = {}
+    for name in ("dev", "test"):
+        for qid, (ids, scs) in load_list(args.hub_src, name).items():
+            for iid, sc in zip(ids, scs):
+                if iid not in per_item:
+                    per_item[iid] = []
+                per_item[iid].append((sc, qid))
+    for iid, lst in per_item.items():
+        lst.sort(key=lambda x: x[0], reverse=True)
+        top = lst[0][0]
+        total = 0.0
+        for sc, _ in lst:
+            total += math.exp(sc - top)
+        lse = top + math.log(total)
+        for pos, (sc, qid) in enumerate(lst):
+            best_other = lst[1][0] if pos == 0 and len(lst) > 1 else (lst[0][0] if pos > 0 else None)
+            gap = sc - best_other if best_other is not None else 10.0
+            hub_info[(iid, qid)] = (math.log1p(pos), gap, sc - lse)
+    print(f"hub stats: {len(hub_cnt)} items in pooled top-{args.hub_depth}, "
+          f"{len(hub_info)} scored (item, query) pairs")
+
+
+def hub_values(iid, qid):
+    cnt = math.log1p(hub_cnt.get(iid, 0))
+    if (iid, qid) in hub_info:
+        qrank, gap, logp = hub_info[(iid, qid)]
+    else:
+        qrank, gap, logp = 5.0, -10.0, -20.0
+    return [cnt, qrank, gap, logp]
+
 
 STOP = {"the", "and", "for", "with", "from", "this", "that", "pack", "set", "inch",
         "inches", "size", "color", "black", "white", "new", "of", "to", "in", "a", "an"}
@@ -79,7 +125,7 @@ for row, item in enumerate(catalog):
     row_of[item["item_id"]] = row
     item_ids.append(item["item_id"])
     text = item_text(item)
-    item_texts.append(text)
+    item_texts.append(args.doc_prefix+text)
     title_words.append(words(item.get("title") or ""))
     store_lower.append((item.get("store") or "").lower().strip())
     item_len.append(math.log1p(len(text.split())))
@@ -105,7 +151,7 @@ def build(queries, name, with_labels):
     reviews = []
     for q in queries:
         for r in query_reviews(q):
-            reviews.append(r)
+            reviews.append(args.query_prefix+r)
     model.max_seq_length = 128
     rev_emb = model.encode(reviews, batch_size=args.batch, convert_to_tensor=True,
                            normalize_embeddings=True, show_progress_bar=True)
@@ -160,11 +206,12 @@ def build(queries, name, with_labels):
                 e_rank, e_score=pos.get(iid, fall)
                 extra_value.append(e_score)
                 extra_value.append(e_rank)
-            X.append([s, rank, b_score, b_rank, 1.0 if iid in bm_pos else 0.0,
+            X.append([s, rank, b_score, b_rank,
                       cos_mean[j], cos_max[j], cos_min[j], cos_std[j],
                       hits / len(tw) if tw else 0.0, hits,
                       1.0 if len(store) >= 3 and store in q_lower else 0.0,
-                      item_len[r], has_desc[r], has_feat[r], q_len]+extra_value)
+                      item_len[r], has_desc[r], has_feat[r], q_len] + extra_value
+                     + (hub_values(iid, qid) if args.hub else []))
             keys.append((qid, iid))
             if with_labels:
                 y.append(1 if iid == q["item_id"] else 0)

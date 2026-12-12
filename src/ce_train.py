@@ -95,9 +95,6 @@ for start in range(0, len(instances), 1024):
             queries.append(ce_query(q))
             docs.append(doc_list)
             labels.append(label_list)    
-        queries.append(ce_query(q))
-        docs.append(doc_list)
-        labels.append(label_list)
 del bi, item_emb, q_emb
 if use_gpu:
     torch.cuda.empty_cache()

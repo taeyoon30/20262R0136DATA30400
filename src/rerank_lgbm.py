@@ -29,6 +29,9 @@ ap.add_argument("--hub_src", default="cer12_bb_max", help="scored list used for 
 ap.add_argument("--hub_depth", type=int, default=20, help="top-k of --cand used for hub_cnt")
 ap.add_argument("--query_prefix", default="", help="prefix for reviews when --model is an E5 model")
 ap.add_argument("--doc_prefix", default="", help="prefix for item texts when --model is an E5 model")
+ap.add_argument("--rel", nargs="*", default=[], help="features also given relative to the query's best value")
+ap.add_argument("--trunc", type=int, default=0, help="lambdarank_truncation_level (0 = LightGBM default)")
+ap.add_argument("--lex2", action="store_true", help="candidate-local IDF overlap and number/color match features")
 args = ap.parse_args()
 
 set_seed(42)
@@ -43,7 +46,15 @@ for tag in args.extra:
     FEATURES.append(f"{tag}_score")
     FEATURES.append(f'{tag}_rank')
 if args.hub:
-    FEATURES.extend(["hub_cnt", "hub_qrank", "hub_gap", "hub_logp"])    
+    FEATURES.extend(["hub_cnt", "hub_qrank", "hub_gap", "hub_logp"])
+if args.lex2:
+    FEATURES.extend(["lidf_sum", "lidf_cov", "lidf_max",
+                     "num_match", "num_conflict", "color_match", "color_conflict"])
+rel_cols = []
+for f in args.rel:
+    rel_cols.append(FEATURES.index(f))
+for f in args.rel:
+    FEATURES.append(f"rel_{f}")
     
 
 catalog = load_json(data_path("catalog.json"))
@@ -113,10 +124,29 @@ def words(text):
             result.add(w)
     return result
 
+COLORS = {"black", "white", "red", "blue", "green", "yellow", "pink", "purple", "orange",
+          "brown", "gray", "grey", "silver", "gold", "beige", "navy", "clear", "rose", "teal"} 
+
+def all_tokens(text):
+    result = set()
+    for w in WORD.findall(text.lower()):
+        result.add(w)
+    return result
+
+def num_tokens(tokens):
+    result = set()
+    for w in tokens:
+        for ch in w:
+            if ch.isdigit():
+                result.add(w)
+                break
+    return result
+
 row_of = {}
 item_ids = []
 item_texts = []
 title_words = []
+title_all = []
 store_lower = []
 item_len = []
 has_desc = []
@@ -127,6 +157,7 @@ for row, item in enumerate(catalog):
     text = item_text(item)
     item_texts.append(args.doc_prefix+text)
     title_words.append(words(item.get("title") or ""))
+    title_all.append(all_tokens(item.get("title") or ""))
     store_lower.append((item.get("store") or "").lower().strip())
     item_len.append(math.log1p(len(text.split())))
     has_desc.append(1.0 if item.get("description") else 0.0)
@@ -183,6 +214,14 @@ def build(queries, name, with_labels):
         q_words = words(text)
         q_lower = text.lower()
         q_len = math.log1p(len(text.split()))
+        q_all = all_tokens(text)
+        q_num = num_tokens(q_all)
+        q_color = q_all & COLORS
+        df = {}
+        for iid in cand_ids:
+            for w in title_words[row_of[iid]]:
+                df[w] = df.get(w, 0) + 1
+        n_cand = len(cand_ids)
 
         rows = []
         for iid in cand_ids:
@@ -206,17 +245,44 @@ def build(queries, name, with_labels):
                 e_rank, e_score=pos.get(iid, fall)
                 extra_value.append(e_score)
                 extra_value.append(e_rank)
+            lex_value = []
+            if args.lex2:
+                l_sum = 0.0
+                l_max = 0.0
+                for w in tw & q_words:
+                    v = math.log((n_cand + 1) / (df[w] + 1))
+                    l_sum += v
+                    l_max = max(l_max, v)
+                l_total = 0.0
+                for w in tw:
+                    l_total += math.log((n_cand + 1) / (df[w] + 1))
+                t_num = num_tokens(title_all[r])
+                t_color = title_all[r] & COLORS
+                lex_value = [l_sum, l_sum / l_total if l_total > 0 else 0.0, l_max,
+                             len(t_num & q_num),
+                             1.0 if t_num and q_num and not (t_num & q_num) else 0.0,
+                             len(t_color & q_color),
+                             1.0 if t_color and q_color and not (t_color & q_color) else 0.0]
             X.append([s, rank, b_score, b_rank,
                       cos_mean[j], cos_max[j], cos_min[j], cos_std[j],
                       hits / len(tw) if tw else 0.0, hits,
                       1.0 if len(store) >= 3 and store in q_lower else 0.0,
                       item_len[r], has_desc[r], has_feat[r], q_len] + extra_value
-                     + (hub_values(iid, qid) if args.hub else []))
+                     + (hub_values(iid, qid) if args.hub else [])+ lex_value)
             keys.append((qid, iid))
             if with_labels:
                 y.append(1 if iid == q["item_id"] else 0)
         groups.append(len(cand_ids))
-    return numpy.array(X, dtype=numpy.float32), numpy.array(y), groups, keys
+    X = numpy.array(X, dtype=numpy.float32)
+    if rel_cols:
+        rel = []
+        start = 0
+        for g in groups:
+            block = X[start:start + g][:, rel_cols]
+            rel.append(block - block.max(axis=0, keepdims=True))
+            start += g
+        X = numpy.hstack([X, numpy.vstack(rel)])
+    return X, numpy.array(y), groups, keys
 
 def ranked_lists(keys, scores, groups):
     qids, lists, score_lists = [], [], []
@@ -226,7 +292,7 @@ def ranked_lists(keys, scores, groups):
         for k in range(start, start + g):
             pairs.append((scores[k], keys[k][1]))
         pairs.sort(key=lambda x: x[0], reverse=True)
-        ids, scs = [], []
+        ids, scs = [], []           
         for s, iid in pairs:
             ids.append(iid)
             scs.append(float(s))
@@ -237,10 +303,13 @@ def ranked_lists(keys, scores, groups):
     return qids, lists, score_lists
 
 def make_ranker():
+    extra = {}
+    if args.trunc > 0:
+        extra["lambdarank_truncation_level"] = args.trunc
     return lgb.LGBMRanker(objective="lambdarank", n_estimators=args.n_estimators,
                           learning_rate=args.learning_rate, num_leaves=args.num_leaves,
                           min_child_samples=20, subsample=0.8, subsample_freq=1,
-                          colsample_bytree=0.8, random_state=42, verbose=-1)
+                          colsample_bytree=0.8, random_state=42, verbose=-1, **extra)
 
 t0 = time.time()
 X, y, groups, keys = build(dev, "dev", with_labels=True)
@@ -256,6 +325,7 @@ for g in groups:
     starts.append(s)
     s += g
 
+fold_models = []
 oof = numpy.zeros(len(y))
 qidx = numpy.arange(len(groups))
 for fold, (tr_q, va_q) in enumerate(GroupKFold(n_splits=5).split(qidx, groups=qidx)):
@@ -268,6 +338,7 @@ for fold, (tr_q, va_q) in enumerate(GroupKFold(n_splits=5).split(qidx, groups=qi
         va_rows.extend(range(starts[q], starts[q] + groups[q]))
     ranker = make_ranker()
     ranker.fit(X[tr_rows], y[tr_rows], group=tr_groups)
+    fold_models.append(ranker)
     oof[va_rows] = ranker.predict(X[va_rows])
     print(f"  fold {fold} done")
 
@@ -290,7 +361,10 @@ for i in order:
 t0 = time.time()
 Xt, _, groups_t, keys_t = build(test, "test", with_labels=False)
 print(f"test features: {Xt.shape} in {time.time() - t0:.1f}s")
-qids, lists, score_lists = ranked_lists(keys_t, ranker.predict(Xt), groups_t)
+pred_t = numpy.zeros(len(keys_t))
+for m in fold_models:
+    pred_t += m.predict(Xt) / len(fold_models)
+qids, lists, score_lists = ranked_lists(keys_t, pred_t, groups_t)
 
 
 def save(name, qids, lists, score_lists):

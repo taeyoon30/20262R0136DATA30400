@@ -13,6 +13,7 @@ ap.add_argument("--tau", type=float, default=1.0, help="softmax temperature over
 ap.add_argument("--depth", type=int, default=100, help="how many candidates per query compete")
 ap.add_argument("--out", default="ds")
 ap.add_argument("--search", action="store_true", help="print dev recall for a grid, then exit")
+ap.add_argument("--pool", action="store_true", help="correct dev and test together, then split")
 args = ap.parse_args()
 
 def load(name):
@@ -83,15 +84,19 @@ if args.search:
             print(f"[dev] tau {tau:<4} alpha {alpha:<4}: R@1 {recall_at_k(ids, gold, 1):.4f}  R@10 {recall_at_k(ids, gold, 10):.4f}")
     raise SystemExit
 
-new_dev = correct(dev_rows)
+test_rows = load("test")
+if args.pool:
+    both = correct(dev_rows + test_rows)
+    new_dev = both[: len(dev_rows)]
+    new_test = both[len(dev_rows):]
+else:
+    new_dev = correct(dev_rows)
+    new_test = correct(test_rows)
 after = []
 for r in new_dev:
     after.append(r["item_ids"])
 for k in (1, 10):
     print(f"[dev]  R@{k:<2d} {recall_at_k(before, gold, k):.4f} -> {recall_at_k(after, gold, k):.4f}")
-
-test_rows = load("test")
-new_test = correct(test_rows)
 print(f"[test] queries sharing their top-1 item: {collisions(test_rows):.1%} -> {collisions(new_test):.1%}")
 changed = 0
 for r0, r1 in zip(test_rows, new_test):

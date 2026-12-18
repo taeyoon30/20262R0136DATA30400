@@ -17,6 +17,7 @@ ap.add_argument("--max_len", type=int, default=384)
 ap.add_argument("--query_words", type=int, default=200)
 ap.add_argument("--per_review", action="store_true")
 ap.add_argument("--review_words", type=int, default=150)
+ap.add_argument("--start", type=int, default=0, help="score candidates from this rank (0-based); use with merge_lists.py")
 args = ap.parse_args()
 
 set_seed(42)
@@ -54,7 +55,7 @@ def score(queries, name):
                 texts.append(" ".join(r.split()[: args.review_words]))
         else:        
             texts = [ce_query(q)]
-        for iid in cand[q["query_id"]][: args.top]:
+        for iid in cand[q["query_id"]][args.start: args.top]:
             for t in texts:
                 pairs.append((t, text_of[iid]))
 
@@ -73,10 +74,10 @@ def score(queries, name):
         reranked[a] = []
     pos = 0
     for q in queries:
-        top_ids = cand[q["query_id"]][: args.top]
+        top_ids = cand[q["query_id"]][args.start: args.top]
         per_agg = {}
         for a in aggs:
-            per_agg[a] = []
+            per_agg[a] = [] 
         for iid in top_ids:
             vals = []
             for _ in range(n_rev):

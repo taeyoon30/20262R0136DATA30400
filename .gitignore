@@ -1,5 +1,11 @@
+# provided data (not redistributed)
 data/
-outputs/
-.venv/
-*.csv
+# trained models (download link in README.md)
 models/
+# generated files
+outputs/
+logs/
+*.csv
+__pycache__/
+*.pyc
+.ipynb_checkpoints/

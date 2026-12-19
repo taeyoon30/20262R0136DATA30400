@@ -1,10 +1,9 @@
-# DATA304 Final Project: Which Product Are These Reviews About?
+DATA304 Final Project: Which Product Are These Reviews About?
 
 Given five reviews of one product, retrieve the product from a 50,000-item catalog
 (top 10, Recall@10).
 
-**Final result: Kaggle public Recall@10 0.8057** (dev Recall@10 0.7510 on our 2,000-query split).
-Student ID 2022320160 · Report: see LMS (PDF)
+Final result: Kaggle public Recall@10 0.8057** (dev Recall@10 0.7510 on our 2,000-query split).
 
 ## Pipeline
 
@@ -12,9 +11,9 @@ Student ID 2022320160 · Report: see LMS (PDF)
 BM25 + 3 fine-tuned bi-encoders (dense_bb, dense_e5st, dense_e5l)
   -> RRF 1:2:2:2, top 100 candidates
   -> features: 3 MiniLM cross-encoders, label-GCN category, lexical + cosine, MIL query encoder
-  -> LambdaMART (dev, 5-fold) -> dual softmax                         = ds_mil
+  -> LambdaMART (dev, 5-fold) -> dual softmax = ds_mil
   -> second-level weighted RRF: ds_mil x5 + 11 ranked lists
-     (4 retrievers, 3 MIL lists, 3 MiniLM CEs, ELECTRA CE x1.5)      = ens_el15
+     (4 retrievers, 3 MIL lists, 3 MiniLM CEs, ELECTRA CE x1.5) = ens_el15
   -> 2022320160_final.csv
 ```
 
@@ -46,7 +45,7 @@ cd 20262R0136DATA30400
 pip install -r requirements.txt
 ```
 
-`sentence-transformers` must be **6.3.0**: models saved with it cannot be loaded by 5.x.
+`sentence-transformers` must be 6.3.0: models saved with it cannot be loaded by 5.x.
 
 ### 2. Data
 
@@ -146,5 +145,4 @@ src/
   dual_softmax.py   hubness correction
   fuse2.py          second-level weighted RRF
   make_submission.py
-  analyze.py, analyze_rescue.py, bootstrap.py   analyses in the report (not needed to reproduce)
 ```
